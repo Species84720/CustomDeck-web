@@ -3763,7 +3763,9 @@ function renderOvertimeView() {
   const title = document.getElementById("ot-title");
   title.textContent = monthLabel.format(new Date(month + "-01"));
   const report = document.getElementById("ot-report");
-  document.getElementById("ot-edit").disabled = !currentUser || overtimeSettingsState !== "ready";
+  const canEdit = !!currentUser && overtimeSettingsState === "ready";
+  document.getElementById("ot-edit").disabled = !canEdit;
+  document.getElementById("ot-import-button").disabled = !canEdit || overtimeSaving;
   if (!currentUser || overtimeSettingsState !== "ready") {
     report.textContent = !currentUser ? "Sign in to see overtime from your work log."
       : overtimeSettingsState === "error" ? "Could not load your saved overtime settings." : "Loading your overtime settings…";
@@ -3779,6 +3781,10 @@ function renderOvertimeView() {
   const current = overtimeLedger(month, totals, overtimeSettings);
   const { previous, rates, pay } = current;
   const monthRows = rows.filter(row => row.date.startsWith(month));
+  const workbookMonthCount = workbookOvertimeShifts.filter(shift => shift.date.startsWith(month)).length;
+  const workbookStatus = workbookOvertimeShifts.length
+    ? `Workbook history: ${workbookMonthCount} shifts for this month · ${workbookOvertimeShifts.length} imported overall.`
+    : "This account has no imported workbook shifts. To see historical entries, import the full workbook history file.";
   const weeks = overtimeWeeks(month, monthRows);
   const netRate = pay && current.paid ? pay.net / (current.paid / 60) : null;
   const previousNetRate = previous.pay && previous.paid ? previous.pay.net / (previous.paid / 60) : null;
@@ -3826,6 +3832,7 @@ function renderOvertimeView() {
       <div class="ot-weeks">${weeks.map(week => `<div><span>${formatExportDate(week.from)} – ${formatExportDate(week.to)}</span><strong>${durLabel(week.minutes)}</strong></div>`).join("")}</div>
     </section>
     <section class="ot-section"><h3>Overtime entries</h3>
+      <p class="muted">${workbookStatus}</p>
       <p class="muted">Gross lines use the base hourly rate. Net lines use the prior month’s net overtime rate. Monthly totals use payable hours.</p>
       <div class="ot-table-scroll" tabindex="0" role="region" aria-label="Overtime entries">
         <table class="ot-table"><thead><tr>${["Date", "Location", "From", "To", "OT hours", "Gross line total", "Est. net line total"].map(name => `<th scope="col">${name}</th>`).join("")}</tr></thead>
@@ -3842,6 +3849,9 @@ function wireOvertimeEvents() {
   const status = document.getElementById("ot-save-status");
   const customTax = document.getElementById("ot-custom-tax");
   const importInput = document.getElementById("ot-import-defaults");
+  const importButton = document.getElementById("ot-import-button");
+  const importStatus = document.getElementById("ot-import-status");
+  importButton.addEventListener("click", () => importInput.click());
   fields.taxProfile.innerHTML = '<option value="">Inherit</option>' +
     Object.entries(TAX_PROFILES).map(([key, label]) => `<option value="${key}">${label}</option>`).join("");
   document.getElementById("ot-tax-fields").innerHTML = [0, 1, 2, 3].map(index => `
@@ -3865,8 +3875,9 @@ function wireOvertimeEvents() {
     if (!file || !currentUser || overtimeSaving) return;
     const uid = currentUser.uid;
     overtimeSaving = true;
-    importInput.disabled = true;
-    status.textContent = "Importing workbook history…";
+    importButton.disabled = true;
+    importStatus.hidden = false;
+    importStatus.textContent = "Importing workbook history…";
     try {
       const { months, shifts, approvals } = JSON.parse(await file.text());
       const entries = Object.entries(months || {});
@@ -3893,14 +3904,15 @@ function wireOvertimeEvents() {
           [month, { approvedMinutes, openingMinutes: openingMinutes ?? null }]));
       }
       await setDoc(doc(db, `users/${uid}/settings/overtime`), history, { mergeFields: Object.keys(history) });
-      dialog.close();
-      toast(shifts === undefined ? "Workbook salary defaults imported." : `Imported ${history.workbookShifts.length} overtime shifts and salary history.`, "success");
+      importStatus.textContent = shifts === undefined
+        ? "Salary defaults imported. This file contained no overtime shifts."
+        : `Imported ${history.workbookShifts.length} overtime shifts and salary history.`;
     } catch (error) {
-      status.textContent = "Could not import workbook history. " + (error.message || error);
+      importStatus.textContent = "Could not import workbook history. " + (error.message || error);
     } finally {
       importInput.value = "";
-      importInput.disabled = false;
       overtimeSaving = false;
+      importButton.disabled = !currentUser || overtimeSettingsState !== "ready";
     }
   });
   const durationForInput = minutes => minutes == null ? "" : minToTime(minutes);
@@ -4315,6 +4327,7 @@ async function boot() {
     allEntries = [];
     overtimeSettings = {};
     workbookOvertimeShifts = [];
+    document.getElementById("ot-import-status").hidden = true;
     overtimeSettingsState = signedIn ? "loading" : "";
     document.getElementById("ot-dialog").close();
     el.login.hidden = signedIn;
