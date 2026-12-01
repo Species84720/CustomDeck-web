@@ -1,4 +1,4 @@
-const CACHE_NAME = "work-log-shell-v8";
+const CACHE_NAME = "work-log-shell-v9";
 const APP_SHELL = [
   "./",
   "./index.html",

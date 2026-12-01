@@ -1483,8 +1483,11 @@ function startFirestoreListeners() {
     const data = snapshot.data() || {};
     workbookOvertimeShifts = (data.workbookShifts || []).map(shift => ({ ...shift, workbookShift: true, isOvertime: true }));
     overtimeSettings = { ...data.workbookMonths };
+    for (const [month, record] of Object.entries(data.workbookApprovals || {})) {
+      overtimeSettings[month] = { ...overtimeSettings[month], ...record };
+    }
     for (const [month, record] of Object.entries(data.months || {})) {
-      const overrides = Object.fromEntries(Object.entries(record).filter(([, value]) => value != null));
+      const overrides = Object.fromEntries(Object.entries(record).filter(([key, value]) => value != null || key === "openingMinutes"));
       overtimeSettings[month] = { ...overtimeSettings[month], ...overrides };
     }
     overtimeSettingsState = "ready";
@@ -3865,7 +3868,7 @@ function wireOvertimeEvents() {
     importInput.disabled = true;
     status.textContent = "Importing workbook history…";
     try {
-      const { months, shifts } = JSON.parse(await file.text());
+      const { months, shifts, approvals } = JSON.parse(await file.text());
       const entries = Object.entries(months || {});
       if (!entries.length || entries.length > 120 || entries.some(([month, record]) =>
         !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !record ||
@@ -3878,6 +3881,17 @@ function wireOvertimeEvents() {
         [month, { salary, allowances, projectPercent }]));
       const history = { workbookMonths };
       if (shifts !== undefined) history.workbookShifts = parseWorkbookShifts(shifts);
+      if (approvals !== undefined) {
+        const periods = Object.entries(approvals || {});
+        const validMinutes = minutes => Number.isInteger(minutes) && minutes >= 0 && minutes <= 600000;
+        if (!periods.length || periods.length > 120 || periods.some(([month, record]) =>
+          !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !record || !validMinutes(record.approvedMinutes) ||
+          (record.openingMinutes != null && !validMinutes(record.openingMinutes)))) {
+          throw new Error("Invalid workbook approvals.");
+        }
+        history.workbookApprovals = Object.fromEntries(periods.map(([month, { approvedMinutes, openingMinutes }]) =>
+          [month, { approvedMinutes, openingMinutes: openingMinutes ?? null }]));
+      }
       await setDoc(doc(db, `users/${uid}/settings/overtime`), history, { mergeFields: Object.keys(history) });
       dialog.close();
       toast(shifts === undefined ? "Workbook salary defaults imported." : `Imported ${history.workbookShifts.length} overtime shifts and salary history.`, "success");
@@ -3909,6 +3923,7 @@ function wireOvertimeEvents() {
     const inherited = overtimeDefaults(offsetOvertimeMonth(overtimeEditMonth, -1), overtimeSettings);
     fields.approved.value = durationForInput(saved.approvedMinutes);
     fields.leave.value = durationForInput(saved.leaveMinutes);
+    fields.opening.value = durationForInput(saved.openingMinutes);
     fields.useCarry.checked = saved.useCarry !== false;
     fields.carry.checked = saved.carry !== false;
     fields.salary.value = saved.salary ?? "";
@@ -3948,6 +3963,7 @@ function wireOvertimeEvents() {
     const record = {
       approvedMinutes: fields.approved.value ? parseDuration(fields.approved.value) : null,
       leaveMinutes: fields.leave.value ? parseDuration(fields.leave.value) : null,
+      openingMinutes: fields.opening.value ? parseDuration(fields.opening.value) : null,
       useCarry: fields.useCarry.checked,
       carry: fields.carry.checked,
       salary: fields.salary.value ? Number(fields.salary.value) : null,

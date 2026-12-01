@@ -163,6 +163,12 @@ function load(name) {
   assert.equal(january.outgoing, 0);
   assert.equal(january.pay.gross, 450);
   assert.equal(january.pay.net, 337.5);
+  const recordedOpening = overtimeLedger('2027-01', worked, {
+    ...settings,
+    '2027-01': { ...settings['2027-01'], openingMinutes: 0 }
+  });
+  assert.equal(recordedOpening.incoming, 0, 'An explicit zero overrides the previous month');
+  assert.equal(recordedOpening.paid, 840);
   assert.equal(overtimeLedger('2027-03', worked, settings).rates.salary, 41600);
   assert.equal(overtimeLedger('2026-11', worked, settings).rates, null);
   settings['2027-01'].useCarry = false;

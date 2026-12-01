@@ -158,7 +158,7 @@ export function overtimeLedger(month, workedByMonth, settings) {
     }
 
     const worked = workedByMonth.get(period) || 0;
-    const incoming = outgoing;
+    const incoming = record.openingMinutes ?? outgoing;
     const leave = Math.min(incoming, record.leaveMinutes || 0);
     const available = incoming - leave;
     const approved = record.approvedMinutes ?? null;

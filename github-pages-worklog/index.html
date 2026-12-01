@@ -159,6 +159,10 @@
       <label>Carry-over used as leave (h:mm)
         <input name="leave" placeholder="0:00" inputmode="text" pattern="[0-9]{1,4}(:[0-5][0-9])?">
       </label>
+      <label>Opening carry-over override (h:mm)
+        <input name="opening" placeholder="Automatic" inputmode="text" pattern="[0-9]{1,4}(:[0-5][0-9])?">
+        <small class="muted">Leave blank to use the previous month’s balance.</small>
+      </label>
       <label class="inline"><input name="useCarry" type="checkbox"> Use available carry-over toward approved hours</label>
       <label class="inline"><input name="carry" type="checkbox"> Carry excess worked hours into the next month</label>
       <label>Gross annual salary (€)
