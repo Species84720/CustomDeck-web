@@ -3820,7 +3820,10 @@ function renderOvertimeView() {
       </section>
       <section class="ot-section"><h3>Salary and rates</h3>
         <dl class="ot-values">
-          <div><dt>Gross annual salary</dt><dd>${formatMoney(rates?.salary)}</dd></div>
+          <div><dt>Gross annual salary</dt><dd>${rates ? `<details class="ot-salary-disclosure">
+            <summary><span class="ot-salary-show">Show salary</span><span class="ot-salary-hide">Hide salary</span></summary>
+            <span>${formatMoney(rates.salary)}</span>
+          </details>` : "—"}</dd></div>
           <div><dt>Gross hourly rate</dt><dd>${formatMoney(rates?.base)}</dd></div>
           <div><dt>Gross overtime rate (1.5×)</dt><dd>${formatMoney(rates?.overtime)}</dd></div>
           <div><dt>Income tax profile</dt><dd>${TAX_PROFILES[current.taxProfile]}</dd></div>
@@ -3850,6 +3853,19 @@ function wireOvertimeEvents() {
   const form = document.getElementById("ot-form");
   const fields = form.elements;
   const status = document.getElementById("ot-save-status");
+  const salaryToggle = document.getElementById("ot-toggle-salary");
+  let inheritedSalary = "";
+  function setSalaryVisibility(visible) {
+    fields.salary.type = visible ? "text" : "password";
+    fields.salary.placeholder = visible ? inheritedSalary : "";
+    salaryToggle.textContent = visible ? "Hide salary" : "Show salary";
+  }
+  salaryToggle.addEventListener("click", () => setSalaryVisibility(fields.salary.type === "password"));
+  dialog.addEventListener("close", () => {
+    setSalaryVisibility(false);
+    fields.salary.value = "";
+    inheritedSalary = "";
+  });
   const customTax = document.getElementById("ot-custom-tax");
   const importInput = document.getElementById("ot-import-defaults");
   const importButton = document.getElementById("ot-import-button");
@@ -3947,7 +3963,8 @@ function wireOvertimeEvents() {
     fields.salary.value = saved.salary ?? "";
     fields.allowances.value = saved.allowances ?? "";
     fields.projectPercent.value = saved.projectPercent ?? "";
-    fields.salary.placeholder = defaults.salary ?? "";
+    inheritedSalary = defaults.salary ?? "";
+    setSalaryVisibility(false);
     fields.allowances.placeholder = defaults.allowances;
     fields.projectPercent.placeholder = defaults.projectPercent;
     fields.taxProfile.value = saved.taxProfile ?? "";
@@ -3963,6 +3980,13 @@ function wireOvertimeEvents() {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (!currentUser || overtimeSaving) return;
+    const salaryText = fields.salary.value.trim().replace(",", ".");
+    const salary = salaryText ? Number(salaryText) : null;
+    if (salaryText && (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(salaryText) || !Number.isFinite(salary) || salary < 0.01)) {
+      status.textContent = "Enter a salary greater than zero with up to two decimal places.";
+      fields.salary.focus();
+      return;
+    }
     let taxBands = null;
     if (fields.taxProfile.value === "custom") {
       const limits = [0, 1, 2].map(index => fields["taxLimit" + index].valueAsNumber);
@@ -3984,7 +4008,7 @@ function wireOvertimeEvents() {
       openingMinutes: fields.opening.value ? parseDuration(fields.opening.value) : null,
       useCarry: fields.useCarry.checked,
       carry: fields.carry.checked,
-      salary: fields.salary.value ? Number(fields.salary.value) : null,
+      salary,
       allowances: fields.allowances.value ? Number(fields.allowances.value) : null,
       projectPercent: fields.projectPercent.value ? Number(fields.projectPercent.value) : null,
       taxProfile: fields.taxProfile.value || null,

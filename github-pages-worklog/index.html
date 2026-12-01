@@ -170,10 +170,11 @@
       </label>
       <label class="inline"><input name="useCarry" type="checkbox"> Use available carry-over toward approved hours</label>
       <label class="inline"><input name="carry" type="checkbox"> Carry excess worked hours into the next month</label>
-      <label>Gross annual salary (€)
-        <input name="salary" type="number" min="0.01" step="0.01">
+      <label for="ot-salary">Gross annual salary (€)
+        <input id="ot-salary" name="salary" type="password" inputmode="decimal" autocomplete="off" aria-describedby="ot-salary-help">
         <small id="ot-salary-help" class="muted"></small>
       </label>
+      <button id="ot-toggle-salary" class="btn" type="button" aria-controls="ot-salary">Show salary</button>
       <div class="grid2">
         <label>Other annual allowances (€)
           <input name="allowances" type="number" min="0" step="0.01" placeholder="0">

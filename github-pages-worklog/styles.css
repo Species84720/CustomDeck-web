@@ -589,3 +589,8 @@ html:not([data-theme="light"]) .select2-container--default .select2-selection--s
 html[data-theme="light"] .select2-container--default .select2-selection--single .select2-selection__rendered {
   color:var(--text) !important;
 }
+.ot-salary-disclosure { text-align: right; }
+.ot-salary-disclosure summary { cursor: pointer; }
+.ot-salary-disclosure:not([open]) .ot-salary-hide,
+.ot-salary-disclosure[open] .ot-salary-show { display: none; }
+#ot-toggle-salary { justify-self: start; }
