@@ -1,7 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, deleteDoc, query, where, writeBatch, serverTimestamp, onSnapshot, FieldPath } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-firestore.js";
-import { offsetOvertimeMonth, overtimeLedger, overtimeRows, overtimeWeeks } from "./overtime.mjs";
+import { offsetOvertimeMonth, overtimeDefaults, overtimeLedger, overtimeRows, overtimeWeeks, presetTaxBands, TAX_PROFILES } from "./overtime.mjs";
 
 const cfg = window.WORKLOG_CONFIG || {};
 const TODO_PRIORITIES = ["Highest", "High", "Medium", "Low", "Lowest"];
@@ -1479,7 +1479,12 @@ function startFirestoreListeners() {
     render();
   }, err => console.warn("Could not listen to worklog entries from Firebase:", err));
   unsubscribeOvertime = onSnapshot(doc(db, `users/${currentUser.uid}/settings/overtime`), snapshot => {
-    overtimeSettings = snapshot.data()?.months || {};
+    const data = snapshot.data() || {};
+    overtimeSettings = { ...data.workbookMonths };
+    for (const [month, record] of Object.entries(data.months || {})) {
+      const overrides = Object.fromEntries(Object.entries(record).filter(([, value]) => value != null));
+      overtimeSettings[month] = { ...overtimeSettings[month], ...overrides };
+    }
     overtimeSettingsState = "ready";
     if (currentView === "overtime") renderOvertimeView();
   }, err => {
@@ -3804,6 +3809,8 @@ function renderOvertimeView() {
           <div><dt>Gross annual salary</dt><dd>${formatMoney(rates?.salary)}</dd></div>
           <div><dt>Gross hourly rate</dt><dd>${formatMoney(rates?.base)}</dd></div>
           <div><dt>Gross overtime rate (1.5×)</dt><dd>${formatMoney(rates?.overtime)}</dd></div>
+          <div><dt>Income tax profile</dt><dd>${TAX_PROFILES[current.taxProfile]}</dd></div>
+          <div><dt>Estimated monthly taxable pay before OT</dt><dd>${formatMoney(rates ? rates.taxable / 12 : null)}</dd></div>
           <div><dt>Estimated tax on overtime</dt><dd>${formatMoney(pay?.tax)}</dd></div>
           <div><dt>Estimated net overtime rate</dt><dd>${formatMoney(netRate)}</dd></div>
         </dl>
@@ -3828,6 +3835,56 @@ function wireOvertimeEvents() {
   const form = document.getElementById("ot-form");
   const fields = form.elements;
   const status = document.getElementById("ot-save-status");
+  const customTax = document.getElementById("ot-custom-tax");
+  const importInput = document.getElementById("ot-import-defaults");
+  fields.taxProfile.innerHTML = '<option value="">Inherit</option>' +
+    Object.entries(TAX_PROFILES).map(([key, label]) => `<option value="${key}">${label}</option>`).join("");
+  document.getElementById("ot-tax-fields").innerHTML = [0, 1, 2, 3].map(index => `
+    ${index < 3 ? `<label>Band ${index + 1} upper limit (€)<input name="taxLimit${index}" type="number" min="0" step="0.01"></label>` : '<span>Above band 3</span>'}
+    <label>Band ${index + 1} rate (%)<input name="taxRate${index}" type="number" min="0" max="100" step="0.01"></label>
+  `).join("");
+  function showTaxFields(bands) {
+    customTax.hidden = fields.taxProfile.value !== "custom";
+    customTax.disabled = customTax.hidden;
+    if (!bands) return;
+    bands.limits.forEach((value, index) => { fields["taxLimit" + index].value = value; });
+    bands.percentages.forEach((value, index) => { fields["taxRate" + index].value = value; });
+  }
+  fields.taxProfile.addEventListener("change", () => {
+    const selected = fields.taxProfile.value;
+    showTaxFields(selected === "custom" ? null : selected ? presetTaxBands(overtimeEditMonth, selected)
+      : overtimeDefaults(overtimeEditMonth, overtimeSettings).taxBands);
+  });
+  importInput.addEventListener("change", async () => {
+    const file = importInput.files[0];
+    if (!file || !currentUser || overtimeSaving) return;
+    const uid = currentUser.uid;
+    overtimeSaving = true;
+    importInput.disabled = true;
+    status.textContent = "Importing salary defaults…";
+    try {
+      const { months } = JSON.parse(await file.text());
+      const entries = Object.entries(months || {});
+      if (!entries.length || entries.length > 120 || entries.some(([month, record]) =>
+        !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !record ||
+        ![record.salary, record.allowances, record.projectPercent].every(Number.isFinite) ||
+        record.salary <= 0 || record.allowances < 0 || record.projectPercent < 0 || record.projectPercent > 100)) {
+        throw new Error("Choose a valid workbook salary defaults file.");
+      }
+      if (currentUser?.uid !== uid) return;
+      const workbookMonths = Object.fromEntries(entries.map(([month, { salary, allowances, projectPercent }]) =>
+        [month, { salary, allowances, projectPercent }]));
+      await setDoc(doc(db, `users/${uid}/settings/overtime`), { workbookMonths }, { mergeFields: ["workbookMonths"] });
+      dialog.close();
+      toast("Workbook salary defaults imported.", "success");
+    } catch (error) {
+      status.textContent = "Could not import salary defaults. " + (error.message || error);
+    } finally {
+      importInput.value = "";
+      importInput.disabled = false;
+      overtimeSaving = false;
+    }
+  });
   const durationForInput = minutes => minutes == null ? "" : minToTime(minutes);
   picker.addEventListener("change", () => {
     picker.value = selectedOvertimeMonth();
@@ -3844,6 +3901,8 @@ function wireOvertimeEvents() {
   document.getElementById("ot-edit").addEventListener("click", () => {
     overtimeEditMonth = selectedOvertimeMonth();
     const saved = overtimeSettings[overtimeEditMonth] || {};
+    const defaults = overtimeDefaults(overtimeEditMonth, overtimeSettings);
+    const inherited = overtimeDefaults(offsetOvertimeMonth(overtimeEditMonth, -1), overtimeSettings);
     fields.approved.value = durationForInput(saved.approvedMinutes);
     fields.leave.value = durationForInput(saved.leaveMinutes);
     fields.useCarry.checked = saved.useCarry !== false;
@@ -3851,7 +3910,13 @@ function wireOvertimeEvents() {
     fields.salary.value = saved.salary ?? "";
     fields.allowances.value = saved.allowances ?? "";
     fields.projectPercent.value = saved.projectPercent ?? "";
-    document.getElementById("ot-salary-help").textContent = "Enter a new rate effective from this month. Leave blank to inherit the last saved salary and allowances.";
+    fields.salary.placeholder = defaults.salary ?? "";
+    fields.allowances.placeholder = defaults.allowances;
+    fields.projectPercent.placeholder = defaults.projectPercent;
+    fields.taxProfile.value = saved.taxProfile ?? "";
+    fields.taxProfile.options[0].textContent = "Inherit · " + TAX_PROFILES[inherited.taxProfile];
+    showTaxFields(defaults.taxBands);
+    document.getElementById("ot-salary-help").textContent = "Leave blank to carry forward the previous salary. A change applies from this month onward.";
     document.getElementById("ot-dialog-title").textContent = "Edit overtime · " + overtimeEditMonth;
     status.textContent = "";
     dialog.showModal();
@@ -3861,9 +3926,15 @@ function wireOvertimeEvents() {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (!currentUser || overtimeSaving) return;
-    if (!fields.salary.value && (fields.allowances.value || fields.projectPercent.value)) {
-      status.textContent = "Enter a salary to set new allowances for this month.";
-      return;
+    let taxBands = null;
+    if (fields.taxProfile.value === "custom") {
+      const limits = [0, 1, 2].map(index => fields["taxLimit" + index].valueAsNumber);
+      const percentages = [0, 1, 2, 3].map(index => fields["taxRate" + index].valueAsNumber);
+      if (![...limits, ...percentages].every(Number.isFinite) || limits[0] < 0 || limits[0] >= limits[1] || limits[1] >= limits[2]) {
+        status.textContent = "Enter all tax rates and three increasing annual limits.";
+        return;
+      }
+      taxBands = { limits, percentages };
     }
     const parseDuration = value => {
       const [hours, minutes = 0] = value.split(":").map(Number);
@@ -3877,7 +3948,9 @@ function wireOvertimeEvents() {
       carry: fields.carry.checked,
       salary: fields.salary.value ? Number(fields.salary.value) : null,
       allowances: fields.allowances.value ? Number(fields.allowances.value) : null,
-      projectPercent: fields.projectPercent.value ? Number(fields.projectPercent.value) : null
+      projectPercent: fields.projectPercent.value ? Number(fields.projectPercent.value) : null,
+      taxProfile: fields.taxProfile.value || null,
+      taxBands
     };
     overtimeSaving = true;
     for (const field of fields) field.disabled = true;

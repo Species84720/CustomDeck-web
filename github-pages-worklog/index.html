@@ -173,6 +173,18 @@
           <input name="projectPercent" type="number" min="0" max="100" step="0.01" placeholder="6">
         </label>
       </div>
+      <label>Income tax profile
+        <select name="taxProfile"></select>
+      </label>
+      <fieldset id="ot-custom-tax" hidden>
+        <legend>Custom annual tax bands</legend>
+        <div class="grid2" id="ot-tax-fields"></div>
+        <small class="muted">Each rate applies only to income in its band. The tax-table subtraction is calculated from these bands.</small>
+      </fieldset>
+      <label>Import workbook salary defaults
+        <input id="ot-import-defaults" type="file" accept=".json,application/json">
+        <small class="muted">Choose your private defaults file to save the workbook’s salary history to your account.</small>
+      </label>
       <p id="ot-save-status" class="muted" role="status"></p>
       <menu><button id="ot-cancel" class="btn" type="button">Cancel</button><button class="btn primary" type="submit">Save month</button></menu>
     </form>

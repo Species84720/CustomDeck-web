@@ -124,7 +124,22 @@ function load(name) {
   assert.equal(context.opened.entry.id, 'existing-daily', 'Preset opens an existing activity instead of duplicating it');
   console.log('Passed: outside-sprint status guard and estimate cache, zero estimate, manual PBI editor, growing goal textarea, non-loggable group storage and redraw only on change.');
   console.log('Passed: Fibonacci mismatch, Buffer rounding, sprint priority order, editable Daily/Food presets and gaps without double-counting overlaps or future hours.');
-  const { overtimeLedger, overtimeRows, overtimeWeeks } = await import('./overtime.mjs');
+  const { annualIncomeTax, overtimeDefaults, overtimeLedger, overtimePay, overtimeRows, overtimeWeeks, presetTaxBands } = await import('./overtime.mjs');
+  const singleBands = presetTaxBands('2026-12');
+  assert.equal(annualIncomeTax(12000, singleBands), 0);
+  assert.equal(annualIncomeTax(16000, singleBands), 600);
+  assert.equal(annualIncomeTax(60000, singleBands), 11600);
+  assert.equal(overtimePay(60, { overtime: 100, taxable: 60000, taxBands: singleBands }).tax, 35);
+  assert.equal(overtimePay(60, { overtime: 200, taxable: 58800, taxBands: singleBands }).tax, 60);
+  assert.equal(overtimePay(60, { overtime: 100, taxable: 11400, taxBands: singleBands }).tax, 7.5);
+  assert.deepEqual(presetTaxBands('2027-01', 'parent1').limits, [16000, 24500, 60000]);
+  const custom = { limits: [10000, 15000, 50000], percentages: [0, 10, 20, 30] };
+  const profileHistory = { '2026-12': { salary: 31000, projectPercent: 0, taxProfile: 'parent1' }, '2027-02': { taxProfile: 'custom', taxBands: custom } };
+  const inherited = overtimeDefaults('2027-01', profileHistory);
+  assert.equal(inherited.salary, 31000);
+  assert.equal(inherited.projectPercent, 0);
+  assert.deepEqual(inherited.taxBands.limits, [16000, 24500, 60000]);
+  assert.deepEqual(overtimeDefaults('2027-03', profileHistory).taxBands, custom);
   const settings = {
     '2026-12': { salary: 31200, approvedMinutes: 900 },
     '2027-01': { salary: 41600, approvedMinutes: 900, leaveMinutes: 60 }

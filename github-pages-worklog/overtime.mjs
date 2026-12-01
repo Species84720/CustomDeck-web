@@ -54,14 +54,67 @@ export function overtimeWeeks(month, rows) {
   return weeks;
 }
 
-function monthlyTax(annual) {
-  return (annual > 60000 ? annual * .35 - 9400 : annual * .25 - 3400) / 12;
+export const TAX_PROFILES = {
+  single: "Single",
+  married: "Married",
+  parent: "Parent",
+  parent1: "Parent · one child",
+  parent2: "Parent · two or more children",
+  married1: "Married · one child",
+  married2: "Married · two or more children",
+  custom: "Custom"
+};
+
+export function presetTaxBands(month, profile = "single") {
+  const year = Number(month.slice(0, 4));
+  const limits = {
+    single: [12000, 16000],
+    married: [15000, 23000],
+    parent: [13000, 17500],
+    parent1: year >= 2027 ? [16000, 24500] : [14500, 21000],
+    parent2: year >= 2027 ? [24000, 33500] : [18500, 25500],
+    married1: year >= 2027 ? [20000, 30000] : [17500, 26500],
+    married2: year >= 2027 ? [30000, 41000] : [22500, 32000]
+  };
+  const baseProfile = { parent1: "parent", parent2: "parent", married1: "married", married2: "married" };
+  if (year < 2026) profile = baseProfile[profile] || profile;
+  return { limits: [...(limits[profile] || limits.single), 60000], percentages: [0, 15, 25, 35] };
+}
+
+export function overtimeDefaults(month, settings) {
+  const result = { salary: null, allowances: 0, projectPercent: 6, taxProfile: "single", rateMonth: "" };
+  let customBands;
+  for (const period of Object.keys(settings).sort()) {
+    if (period > month) break;
+    const record = settings[period];
+    if (record.salary > 0) {
+      result.salary = record.salary;
+      result.rateMonth = period;
+    }
+    if (record.allowances != null) result.allowances = record.allowances;
+    if (record.projectPercent != null) result.projectPercent = record.projectPercent;
+    if (Object.hasOwn(TAX_PROFILES, record.taxProfile)) {
+      result.taxProfile = record.taxProfile;
+      customBands = record.taxBands;
+    }
+  }
+  result.taxBands = result.taxProfile === "custom" && customBands ? customBands : presetTaxBands(month, result.taxProfile);
+  return result;
+}
+
+export function annualIncomeTax(annual, bands) {
+  return bands.percentages.reduce((tax, rate, index) => {
+    const lower = bands.limits[index - 1] ?? 0;
+    const upper = bands.limits[index] ?? Infinity;
+    return tax + Math.max(0, Math.min(annual, upper) - lower) * rate / 100;
+  }, 0);
 }
 
 export function overtimePay(minutes, rates) {
   if (!rates) return null;
   const gross = minutes / 60 * rates.overtime;
-  const tax = monthlyTax(rates.taxable + gross * 12) - monthlyTax(rates.taxable);
+  const bands = rates.taxBands;
+  const tax = (annualIncomeTax(rates.taxable + gross * 12, bands) - annualIncomeTax(rates.taxable, bands)) / 12;
   return { gross, tax, net: gross - tax };
 }
 
@@ -71,21 +124,21 @@ export function overtimeLedger(month, workedByMonth, settings) {
   for (const period of Object.keys(settings)) {
     if (/^\d{4}-(0[1-9]|1[0-2])$/.test(period) && period <= month) periods.add(period);
   }
-  let rates = null;
-  let rateMonth = "";
   let outgoing = 0;
   let previous;
   for (const period of [...periods].sort()) {
     const record = settings[period] || {};
-    if (record.salary > 0) {
-      const base = record.salary / (52 * 40);
+    let rates = null;
+    const defaults = overtimeDefaults(period, settings);
+    if (defaults.salary > 0) {
+      const base = defaults.salary / (52 * 40);
       rates = {
-        salary: record.salary,
+        salary: defaults.salary,
         base,
         overtime: base * 1.5,
-        taxable: record.salary * (1 + (record.projectPercent ?? 6) / 100) + (record.allowances || 0)
+        taxable: defaults.salary * (1 + defaults.projectPercent / 100) + defaults.allowances,
+        taxBands: defaults.taxBands
       };
-      rateMonth = period;
     }
 
     const worked = workedByMonth.get(period) || 0;
@@ -98,7 +151,7 @@ export function overtimeLedger(month, workedByMonth, settings) {
     const excess = worked - (paid - used);
     outgoing = available - used + (record.carry === false ? 0 : excess);
     const discarded = record.carry === false ? excess : 0;
-    const result = { worked, incoming, leave, approved, used, paid, excess, discarded, outgoing, rates, rateMonth, pay: overtimePay(paid, rates) };
+    const result = { worked, incoming, leave, approved, used, paid, excess, discarded, outgoing, rates, rateMonth: defaults.rateMonth, taxProfile: defaults.taxProfile, pay: overtimePay(paid, rates) };
     if (period === previousMonth) previous = result;
     if (period === month) return { ...result, previous };
   }
