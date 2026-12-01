@@ -11,6 +11,7 @@ export function overtimeRows(entries, isBackgroundSlot, toMinutes, toTime) {
   const ordered = entries.filter(entry => /^\d{4}-\d{2}-\d{2}$/.test(entry.date)
       && entry.end && (entry.isOvertime || entry.tag === "overtime"))
     .sort((a, b) => Number(isBackgroundSlot(a)) - Number(isBackgroundSlot(b))
+      || Number(!!a.workbookShift) - Number(!!b.workbookShift)
       || a.date.localeCompare(b.date) || String(a.start).localeCompare(String(b.start)));
   for (const entry of ordered) {
     const start = toMinutes(entry.start);
@@ -34,6 +35,21 @@ export function overtimeRows(entries, isBackgroundSlot, toMinutes, toTime) {
     claimed.set(entry.date, ranges);
   }
   return rows.sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+}
+
+export function parseWorkbookShifts(shifts) {
+  if (!Array.isArray(shifts) || shifts.length > 3000) throw new Error("Invalid workbook shifts.");
+  const rows = new Map();
+  for (const shift of shifts) {
+    const { date, start, end, location } = shift || {};
+    const validTime = value => typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+    if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date ||
+        !validTime(start) || (!validTime(end) && end !== "24:00") || start >= end ||
+        !["home", "work"].includes(location)) throw new Error("Invalid workbook shift.");
+    rows.set([date, start, end, location].join("|"), { date, start, end, location });
+  }
+  return [...rows.values()];
 }
 
 export function overtimeWeeks(month, rows) {

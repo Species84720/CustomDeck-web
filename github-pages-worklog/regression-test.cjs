@@ -124,7 +124,16 @@ function load(name) {
   assert.equal(context.opened.entry.id, 'existing-daily', 'Preset opens an existing activity instead of duplicating it');
   console.log('Passed: outside-sprint status guard and estimate cache, zero estimate, manual PBI editor, growing goal textarea, non-loggable group storage and redraw only on change.');
   console.log('Passed: Fibonacci mismatch, Buffer rounding, sprint priority order, editable Daily/Food presets and gaps without double-counting overlaps or future hours.');
-  const { annualIncomeTax, overtimeDefaults, overtimeLedger, overtimePay, overtimeRows, overtimeWeeks, presetTaxBands } = await import('./overtime.mjs');
+  const { annualIncomeTax, overtimeDefaults, overtimeLedger, overtimePay, overtimeRows, overtimeWeeks, parseWorkbookShifts, presetTaxBands } = await import('./overtime.mjs');
+  const workbookShift = { date: '2025-07-16', start: '18:00', end: '20:00', location: 'work' };
+  assert.deepEqual(parseWorkbookShifts([workbookShift, workbookShift]), [workbookShift]);
+  assert.throws(() => parseWorkbookShifts([{ ...workbookShift, date: '2025-02-31' }]), /Invalid workbook shift/);
+  const overlap = overtimeRows([
+    { ...workbookShift, workbookShift: true, isOvertime: true },
+    { ...workbookShift, location: 'home', isOvertime: true }
+  ], context.isBackgroundSlot, context.mins, String);
+  assert.equal(overlap.length, 1);
+  assert.equal(overlap[0].location, 'home');
   const singleBands = presetTaxBands('2026-12');
   assert.equal(annualIncomeTax(12000, singleBands), 0);
   assert.equal(annualIncomeTax(16000, singleBands), 600);

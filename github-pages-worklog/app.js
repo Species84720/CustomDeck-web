@@ -1,7 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, deleteDoc, query, where, writeBatch, serverTimestamp, onSnapshot, FieldPath } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-firestore.js";
-import { offsetOvertimeMonth, overtimeDefaults, overtimeLedger, overtimeRows, overtimeWeeks, presetTaxBands, TAX_PROFILES } from "./overtime.mjs";
+import { offsetOvertimeMonth, overtimeDefaults, overtimeLedger, overtimeRows, overtimeWeeks, parseWorkbookShifts, presetTaxBands, TAX_PROFILES } from "./overtime.mjs";
 
 const cfg = window.WORKLOG_CONFIG || {};
 const TODO_PRIORITIES = ["Highest", "High", "Medium", "Low", "Lowest"];
@@ -224,6 +224,7 @@ let unsubscribeTodosListener = null;
 let unsubscribeEntriesListener = null;
 let unsubscribeOvertime = null;
 let overtimeSettings = {};
+let workbookOvertimeShifts = [];
 let overtimeSettingsState = "";
 let overtimeEditMonth = "";
 let overtimeSaving = false;
@@ -1480,6 +1481,7 @@ function startFirestoreListeners() {
   }, err => console.warn("Could not listen to worklog entries from Firebase:", err));
   unsubscribeOvertime = onSnapshot(doc(db, `users/${currentUser.uid}/settings/overtime`), snapshot => {
     const data = snapshot.data() || {};
+    workbookOvertimeShifts = (data.workbookShifts || []).map(shift => ({ ...shift, workbookShift: true, isOvertime: true }));
     overtimeSettings = { ...data.workbookMonths };
     for (const [month, record] of Object.entries(data.months || {})) {
       const overrides = Object.fromEntries(Object.entries(record).filter(([, value]) => value != null));
@@ -3765,7 +3767,7 @@ function renderOvertimeView() {
     return;
   }
 
-  const rows = overtimeRows(allEntries, isBackgroundSlot, mins, minToTime);
+  const rows = overtimeRows([...allEntries, ...workbookOvertimeShifts], isBackgroundSlot, mins, minToTime);
   const totals = new Map();
   for (const row of rows) {
     const period = row.date.slice(0, 7);
@@ -3861,9 +3863,9 @@ function wireOvertimeEvents() {
     const uid = currentUser.uid;
     overtimeSaving = true;
     importInput.disabled = true;
-    status.textContent = "Importing salary defaults…";
+    status.textContent = "Importing workbook history…";
     try {
-      const { months } = JSON.parse(await file.text());
+      const { months, shifts } = JSON.parse(await file.text());
       const entries = Object.entries(months || {});
       if (!entries.length || entries.length > 120 || entries.some(([month, record]) =>
         !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !record ||
@@ -3874,11 +3876,13 @@ function wireOvertimeEvents() {
       if (currentUser?.uid !== uid) return;
       const workbookMonths = Object.fromEntries(entries.map(([month, { salary, allowances, projectPercent }]) =>
         [month, { salary, allowances, projectPercent }]));
-      await setDoc(doc(db, `users/${uid}/settings/overtime`), { workbookMonths }, { mergeFields: ["workbookMonths"] });
+      const history = { workbookMonths };
+      if (shifts !== undefined) history.workbookShifts = parseWorkbookShifts(shifts);
+      await setDoc(doc(db, `users/${uid}/settings/overtime`), history, { mergeFields: Object.keys(history) });
       dialog.close();
-      toast("Workbook salary defaults imported.", "success");
+      toast(shifts === undefined ? "Workbook salary defaults imported." : `Imported ${history.workbookShifts.length} overtime shifts and salary history.`, "success");
     } catch (error) {
-      status.textContent = "Could not import salary defaults. " + (error.message || error);
+      status.textContent = "Could not import workbook history. " + (error.message || error);
     } finally {
       importInput.value = "";
       importInput.disabled = false;
@@ -3970,7 +3974,9 @@ function wireOvertimeEvents() {
 
 function copyExcelRows() {
   const monthPrefix = currentView === "overtime" ? selectedOvertimeMonth() : String(el.dayPicker.value || today).slice(0, 7);
-  const rows = sortedEntries(allEntries.filter(e => String(e.date || "").startsWith(monthPrefix) && !!e.end && (!!e.isOvertime || e.tag === "overtime")));
+  const monthEntries = [...allEntries, ...workbookOvertimeShifts].filter(e => String(e.date || "").startsWith(monthPrefix));
+  const rows = workbookOvertimeShifts.length ? overtimeRows(monthEntries, isBackgroundSlot, mins, minToTime)
+    : sortedEntries(monthEntries.filter(e => !!e.end && (!!e.isOvertime || e.tag === "overtime")));
   if (!rows.length) {
     toast("No overtime rows found for the selected month.", "warn");
     return;
@@ -4292,6 +4298,7 @@ async function boot() {
     const signedIn = !!user;
     allEntries = [];
     overtimeSettings = {};
+    workbookOvertimeShifts = [];
     overtimeSettingsState = signedIn ? "loading" : "";
     document.getElementById("ot-dialog").close();
     el.login.hidden = signedIn;
