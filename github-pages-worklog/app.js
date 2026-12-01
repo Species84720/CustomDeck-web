@@ -226,6 +226,7 @@ let unsubscribeOvertime = null;
 let overtimeSettings = {};
 let workbookOvertimeShifts = [];
 let overtimeSettingsState = "";
+let overtimeReadErrorCode = "";
 let overtimeEditMonth = "";
 let overtimeSaving = false;
 const TODO_STORAGE_KEY = "worklog-todos-v1";
@@ -1491,10 +1492,12 @@ function startFirestoreListeners() {
       overtimeSettings[month] = { ...overtimeSettings[month], ...overrides };
     }
     overtimeSettingsState = "ready";
+    overtimeReadErrorCode = "";
     if (currentView === "overtime") renderOvertimeView();
   }, err => {
     console.warn("Could not load overtime settings:", err);
     overtimeSettingsState = "error";
+    overtimeReadErrorCode = err.code || "unknown";
     if (currentView === "overtime") renderOvertimeView();
   });
 }
@@ -3765,10 +3768,10 @@ function renderOvertimeView() {
   const report = document.getElementById("ot-report");
   const canEdit = !!currentUser && overtimeSettingsState === "ready";
   document.getElementById("ot-edit").disabled = !canEdit;
-  document.getElementById("ot-import-button").disabled = !canEdit || overtimeSaving;
+  document.getElementById("ot-import-button").disabled = !currentUser || overtimeSaving;
   if (!currentUser || overtimeSettingsState !== "ready") {
     report.textContent = !currentUser ? "Sign in to see overtime from your work log."
-      : overtimeSettingsState === "error" ? "Could not load your saved overtime settings." : "Loading your overtime settings…";
+      : overtimeSettingsState === "error" ? `Could not load your saved overtime settings (${overtimeReadErrorCode}).` : "Loading your overtime settings…";
     return;
   }
 
@@ -3904,15 +3907,18 @@ function wireOvertimeEvents() {
           [month, { approvedMinutes, openingMinutes: openingMinutes ?? null }]));
       }
       await setDoc(doc(db, `users/${uid}/settings/overtime`), history, { mergeFields: Object.keys(history) });
+      if (currentUser?.uid !== uid) return;
       importStatus.textContent = shifts === undefined
         ? "Salary defaults imported. This file contained no overtime shifts."
         : `Imported ${history.workbookShifts.length} overtime shifts and salary history.`;
     } catch (error) {
-      importStatus.textContent = "Could not import workbook history. " + (error.message || error);
+      if (currentUser?.uid === uid) {
+        importStatus.textContent = "Could not import workbook history. " + (error.code ? `(${error.code}) ` : "") + (error.message || error);
+      }
     } finally {
       importInput.value = "";
       overtimeSaving = false;
-      importButton.disabled = !currentUser || overtimeSettingsState !== "ready";
+      importButton.disabled = !currentUser;
     }
   });
   const durationForInput = minutes => minutes == null ? "" : minToTime(minutes);
@@ -4329,6 +4335,7 @@ async function boot() {
     workbookOvertimeShifts = [];
     document.getElementById("ot-import-status").hidden = true;
     overtimeSettingsState = signedIn ? "loading" : "";
+    overtimeReadErrorCode = "";
     document.getElementById("ot-dialog").close();
     el.login.hidden = signedIn;
     el.logout.hidden = !signedIn;
