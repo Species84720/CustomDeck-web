@@ -1,6 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-auth.js";
-import { getFirestore, collection, doc, getDoc, getDocs, setDoc, deleteDoc, query, where, writeBatch, serverTimestamp, onSnapshot } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-firestore.js";
+import { getFirestore, collection, doc, getDoc, getDocs, setDoc, deleteDoc, query, where, writeBatch, serverTimestamp, onSnapshot, FieldPath } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-firestore.js";
+import { offsetOvertimeMonth, overtimeLedger, overtimeRows, overtimeWeeks } from "./overtime.mjs";
 
 const cfg = window.WORKLOG_CONFIG || {};
 const TODO_PRIORITIES = ["Highest", "High", "Medium", "Low", "Lowest"];
@@ -221,6 +222,11 @@ let liveRefreshPromise = null;
 let todayRefreshTimer = null;
 let unsubscribeTodosListener = null;
 let unsubscribeEntriesListener = null;
+let unsubscribeOvertime = null;
+let overtimeSettings = {};
+let overtimeSettingsState = "";
+let overtimeEditMonth = "";
+let overtimeSaving = false;
 const TODO_STORAGE_KEY = "worklog-todos-v1";
 let todos = loadTodos();
 const QUICK_ACTION_KEYS = ["quickAction", "source", "id", "task", "note", "date", "start", "end", "tag", "jiraIssue", "jiraLogged", "noJira", "isOvertime", "location", "reason", "closePreviousId"];
@@ -1447,8 +1453,10 @@ async function refreshLiveData() {
 function stopFirestoreListeners() {
   if (unsubscribeTodosListener) unsubscribeTodosListener();
   if (unsubscribeEntriesListener) unsubscribeEntriesListener();
+  if (unsubscribeOvertime) unsubscribeOvertime();
   unsubscribeTodosListener = null;
   unsubscribeEntriesListener = null;
+  unsubscribeOvertime = null;
 }
 function startFirestoreListeners() {
   stopFirestoreListeners();
@@ -1470,6 +1478,15 @@ function startFirestoreListeners() {
     allEntries = next;
     render();
   }, err => console.warn("Could not listen to worklog entries from Firebase:", err));
+  unsubscribeOvertime = onSnapshot(doc(db, `users/${currentUser.uid}/settings/overtime`), snapshot => {
+    overtimeSettings = snapshot.data()?.months || {};
+    overtimeSettingsState = "ready";
+    if (currentView === "overtime") renderOvertimeView();
+  }, err => {
+    console.warn("Could not load overtime settings:", err);
+    overtimeSettingsState = "error";
+    if (currentView === "overtime") renderOvertimeView();
+  });
 }
 function stopLiveRefresh() {
   stopFirestoreListeners();
@@ -2565,12 +2582,24 @@ function renderMonthView() {
 }
 
 function setActiveView(view) {
+  const overtimeMonth = document.getElementById("ot-month");
+  if (view === "overtime" && currentView !== "overtime") overtimeMonth.value ||= (el.dayPicker.value || today).slice(0, 7);
   currentView = view;
-  const showDateControls = view !== "sprint";
+  const showDateControls = view !== "sprint" && view !== "overtime";
   el.timeline.hidden = view !== "day";
   el.weekView.hidden = view !== "week";
   el.monthView.hidden = view !== "month";
   el.sprintView.hidden = view !== "sprint";
+  document.getElementById("overtime-view").hidden = view !== "overtime";
+  document.getElementById("overtime-controls").hidden = view !== "overtime";
+  document.getElementById("log-controls").hidden = view === "overtime";
+  el.newBtn.hidden = view === "overtime";
+  document.querySelector(".workspace").classList.toggle("workspace-overtime", view === "overtime");
+  el.viewTabs.querySelectorAll(".tab").forEach(tab => {
+    const active = tab.dataset.view === view;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-pressed", String(active));
+  });
   if (el.dateControls) el.dateControls.hidden = !showDateControls;
   if (el.dayNavControls) el.dayNavControls.hidden = view !== "day";
   if (el.dayStats) el.dayStats.hidden = view !== "day";
@@ -2878,6 +2907,8 @@ function render() {
     renderWeekView();
   } else if (currentView === "month") {
     renderMonthView();
+  } else if (currentView === "overtime") {
+    renderOvertimeView();
   } else {
     renderSprintView();
   }
@@ -3395,7 +3426,7 @@ function closestFibonacciEstimate(value) {
   if (!Number.isFinite(raw) || raw <= 0) return 0;
   const choices = [1, 2];
   while (choices.at(-1) < raw) choices.push(choices.at(-1) + choices.at(-2));
-  return choices.reduce((best, next) => Math.abs(next - raw) < Math.abs(best - raw) ? next : best, choices[0]);
+  return choices.reduce((best, next) => Math.abs(next - raw) <= Math.abs(best - raw) ? next : best, choices[0]);
 }
 
 function isBufferIssue(issueKey) {
@@ -3708,8 +3739,164 @@ async function writeTableClipboard(headers, rows) {
   await navigator.clipboard.writeText(textRows);
 }
 
+function selectedOvertimeMonth() {
+  const picker = document.getElementById("ot-month");
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(picker.value) && picker.value >= picker.min && picker.value <= picker.max
+    ? picker.value : (el.dayPicker.value || today).slice(0, 7);
+}
+
+function renderOvertimeView() {
+  const month = selectedOvertimeMonth();
+  const monthLabel = new Intl.DateTimeFormat("en-MT", { month: "long", year: "numeric", timeZone: "UTC" });
+  const money = new Intl.NumberFormat("en-MT", { style: "currency", currency: "EUR" });
+  const formatMoney = value => value == null ? "—" : money.format(value);
+  const title = document.getElementById("ot-title");
+  title.textContent = monthLabel.format(new Date(month + "-01"));
+  const report = document.getElementById("ot-report");
+  document.getElementById("ot-edit").disabled = !currentUser || overtimeSettingsState !== "ready";
+  if (!currentUser || overtimeSettingsState !== "ready") {
+    report.textContent = !currentUser ? "Sign in to see overtime from your work log."
+      : overtimeSettingsState === "error" ? "Could not load your saved overtime settings." : "Loading your overtime settings…";
+    return;
+  }
+
+  const rows = overtimeRows(allEntries, isBackgroundSlot, mins, minToTime);
+  const totals = new Map();
+  for (const row of rows) {
+    const period = row.date.slice(0, 7);
+    totals.set(period, (totals.get(period) || 0) + row.minutes);
+  }
+  const current = overtimeLedger(month, totals, overtimeSettings);
+  const { previous, rates, pay } = current;
+  const monthRows = rows.filter(row => row.date.startsWith(month));
+  const weeks = overtimeWeeks(month, monthRows);
+  const netRate = pay && current.paid ? pay.net / (current.paid / 60) : null;
+  const previousNetRate = previous.pay && previous.paid ? previous.pay.net / (previous.paid / 60) : null;
+  const summary = [
+    ["Worked hours", "worked"], ["Approved hours", "approved"], ["Payable hours", "paid"],
+    ["Estimated gross overtime", "gross"], ["Estimated net overtime", "net"]
+  ].map(([label, key]) => {
+    const value = row => key === "gross" || key === "net" ? formatMoney(row.pay?.[key]) : (row[key] == null ? "—" : durLabel(row[key]));
+    return `<tr><th scope="row">${label}</th><td>${value(current)}</td><td>${value(previous)}</td></tr>`;
+  }).join("");
+  const lines = monthRows.map(row => `<tr><td>${escapeHtml(formatExportDate(row.date))}</td><td>${locationLabel(row.location)}</td>
+    <td>${row.start}</td><td>${row.end}</td><td>${durLabel(row.minutes)}</td>
+    <td>${formatMoney(rates && rates.base * row.minutes / 60)}</td>
+    <td>${formatMoney(previousNetRate == null ? null : previousNetRate * row.minutes / 60)}</td></tr>`).join("");
+  report.innerHTML = `
+    <div class="ot-overview">
+      <section class="ot-section"><h3>Monthly totals</h3>
+        <table class="ot-table"><thead><tr><th scope="col">Overtime</th><th scope="col">This month</th><th scope="col">Prior month</th></tr></thead>
+        <tbody>${summary}</tbody></table>
+      </section>
+      <section class="ot-section"><h3>Recurring overtime</h3>
+        <dl class="ot-values">
+          <div><dt>Brought forward</dt><dd>${durLabel(current.incoming)}</dd></div>
+          <div><dt>Used for pay</dt><dd>${durLabel(current.used)}</dd></div>
+          <div><dt>Used as leave</dt><dd>${durLabel(current.leave)}</dd></div>
+          <div><dt>Worked but unpaid</dt><dd>${durLabel(current.excess)}</dd></div>
+          ${current.discarded ? `<div><dt>Discarded</dt><dd>${durLabel(current.discarded)}</dd></div>` : ""}
+          <div><dt>Carried forward</dt><dd>${durLabel(current.outgoing)}</dd></div>
+        </dl>
+      </section>
+      <section class="ot-section"><h3>Salary and rates</h3>
+        <dl class="ot-values">
+          <div><dt>Gross annual salary</dt><dd>${formatMoney(rates?.salary)}</dd></div>
+          <div><dt>Gross hourly rate</dt><dd>${formatMoney(rates?.base)}</dd></div>
+          <div><dt>Gross overtime rate (1.5×)</dt><dd>${formatMoney(rates?.overtime)}</dd></div>
+          <div><dt>Estimated tax on overtime</dt><dd>${formatMoney(pay?.tax)}</dd></div>
+          <div><dt>Estimated net overtime rate</dt><dd>${formatMoney(netRate)}</dd></div>
+        </dl>
+        <p class="muted">${rates ? "Salary effective from " + monthLabel.format(new Date(current.rateMonth + "-01")) + "." : "Set a gross annual salary to calculate pay."}</p>
+      </section>
+    </div>
+    <section class="ot-section"><h3>Weekly hours</h3>
+      <div class="ot-weeks">${weeks.map(week => `<div><span>${formatExportDate(week.from)} – ${formatExportDate(week.to)}</span><strong>${durLabel(week.minutes)}</strong></div>`).join("")}</div>
+    </section>
+    <section class="ot-section"><h3>Overtime entries</h3>
+      <p class="muted">Gross lines use the base hourly rate. Net lines use the prior month’s net overtime rate. Monthly totals use payable hours.</p>
+      <div class="ot-table-scroll" tabindex="0" role="region" aria-label="Overtime entries">
+        <table class="ot-table"><thead><tr>${["Date", "Location", "From", "To", "OT hours", "Gross line total", "Est. net line total"].map(name => `<th scope="col">${name}</th>`).join("")}</tr></thead>
+        <tbody>${lines || '<tr><td colspan="7">No completed overtime blocks this month.</td></tr>'}</tbody></table>
+      </div>
+    </section>`;
+}
+
+function wireOvertimeEvents() {
+  const picker = document.getElementById("ot-month");
+  const dialog = document.getElementById("ot-dialog");
+  const form = document.getElementById("ot-form");
+  const fields = form.elements;
+  const status = document.getElementById("ot-save-status");
+  const durationForInput = minutes => minutes == null ? "" : minToTime(minutes);
+  picker.addEventListener("change", () => {
+    picker.value = selectedOvertimeMonth();
+    renderOvertimeView();
+  });
+  for (const [id, delta] of [["ot-prev", -1], ["ot-next", 1]]) {
+    document.getElementById(id).addEventListener("click", () => {
+      const month = offsetOvertimeMonth(selectedOvertimeMonth(), delta);
+      if (month < picker.min || month > picker.max) return;
+      picker.value = month;
+      renderOvertimeView();
+    });
+  }
+  document.getElementById("ot-edit").addEventListener("click", () => {
+    overtimeEditMonth = selectedOvertimeMonth();
+    const saved = overtimeSettings[overtimeEditMonth] || {};
+    fields.approved.value = durationForInput(saved.approvedMinutes);
+    fields.leave.value = durationForInput(saved.leaveMinutes);
+    fields.useCarry.checked = saved.useCarry !== false;
+    fields.carry.checked = saved.carry !== false;
+    fields.salary.value = saved.salary ?? "";
+    fields.allowances.value = saved.allowances ?? "";
+    fields.projectPercent.value = saved.projectPercent ?? "";
+    document.getElementById("ot-salary-help").textContent = "Enter a new rate effective from this month. Leave blank to inherit the last saved salary and allowances.";
+    document.getElementById("ot-dialog-title").textContent = "Edit overtime · " + overtimeEditMonth;
+    status.textContent = "";
+    dialog.showModal();
+  });
+  document.getElementById("ot-cancel").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", event => { if (overtimeSaving) event.preventDefault(); });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!currentUser || overtimeSaving) return;
+    if (!fields.salary.value && (fields.allowances.value || fields.projectPercent.value)) {
+      status.textContent = "Enter a salary to set new allowances for this month.";
+      return;
+    }
+    const parseDuration = value => {
+      const [hours, minutes = 0] = value.split(":").map(Number);
+      return hours * 60 + minutes;
+    };
+    const month = overtimeEditMonth;
+    const record = {
+      approvedMinutes: fields.approved.value ? parseDuration(fields.approved.value) : null,
+      leaveMinutes: fields.leave.value ? parseDuration(fields.leave.value) : null,
+      useCarry: fields.useCarry.checked,
+      carry: fields.carry.checked,
+      salary: fields.salary.value ? Number(fields.salary.value) : null,
+      allowances: fields.allowances.value ? Number(fields.allowances.value) : null,
+      projectPercent: fields.projectPercent.value ? Number(fields.projectPercent.value) : null
+    };
+    overtimeSaving = true;
+    for (const field of fields) field.disabled = true;
+    status.textContent = "Saving…";
+    try {
+      await setDoc(doc(db, `users/${currentUser.uid}/settings/overtime`), { months: { [month]: record } }, { mergeFields: [new FieldPath("months", month)] });
+      dialog.close();
+      toast("Overtime month saved.", "success");
+    } catch (error) {
+      status.textContent = "Could not save this month. " + (error.message || error);
+    } finally {
+      overtimeSaving = false;
+      for (const field of fields) field.disabled = false;
+    }
+  });
+}
+
 function copyExcelRows() {
-  const monthPrefix = String(el.dayPicker.value || today).slice(0, 7);
+  const monthPrefix = currentView === "overtime" ? selectedOvertimeMonth() : String(el.dayPicker.value || today).slice(0, 7);
   const rows = sortedEntries(allEntries.filter(e => String(e.date || "").startsWith(monthPrefix) && !!e.end && (!!e.isOvertime || e.tag === "overtime")));
   if (!rows.length) {
     toast("No overtime rows found for the selected month.", "warn");
@@ -3736,6 +3923,16 @@ function friendlyAuthError(err) {
 
 function wireEvents() {
   wireDragSelectionGuard();
+  wireOvertimeEvents();
+  const workspaceMenu = document.getElementById("workspace-menu");
+  document.addEventListener("click", event => {
+    if (!workspaceMenu.contains(event.target) || event.target.closest("button")) workspaceMenu.open = false;
+  });
+  workspaceMenu.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !workspaceMenu.open) return;
+    workspaceMenu.open = false;
+    workspaceMenu.querySelector("summary").focus();
+  });
   const hasExportUi = !!(el.exportBtn && el.exportDialog && el.exportForm && el.exportFrom && el.exportTo && el.exportStatus && el.exportCancelBtn && el.exportDownloadBtn);
   const updateThemeButton = () => {
     const light = document.documentElement.dataset.theme === "light";
@@ -3921,8 +4118,6 @@ function wireEvents() {
     const v = target.dataset.view;
     if (!v) return;
     setActiveView(v);
-    el.viewTabs.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
-    target.classList.add("active");
     render();
   });
 
@@ -3959,9 +4154,6 @@ function wireEvents() {
       if (!day) return;
       el.dayPicker.value = day;
       setActiveView("day");
-      el.viewTabs.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
-      const dayTab = el.viewTabs.querySelector('[data-view="day"]');
-      if (dayTab) dayTab.classList.add("active");
       render();
       return;
     }
@@ -4022,8 +4214,13 @@ async function boot() {
   const ready = initFirebase();
   if (!ready) return;
   onAuthStateChanged(auth, async user => {
+    stopLiveRefresh();
     currentUser = user;
     const signedIn = !!user;
+    allEntries = [];
+    overtimeSettings = {};
+    overtimeSettingsState = signedIn ? "loading" : "";
+    document.getElementById("ot-dialog").close();
     el.login.hidden = signedIn;
     el.logout.hidden = !signedIn;
     el.newBtn.disabled = !signedIn;
@@ -4034,17 +4231,15 @@ async function boot() {
     el.summarizeSprintBtn.disabled = !signedIn;
     el.authLabel.textContent = signedIn ? `Signed in as ${user.email}` : (quickActionState.pending ? "Quick action ready — sign in to submit it" : "Not signed in");
     if (!signedIn) {
-      if (liveRefreshTimer) window.clearInterval(liveRefreshTimer);
-  if (todayRefreshTimer) window.clearInterval(todayRefreshTimer);
       userJiraSettings = emptyJiraSettings();
       jiraUnlockSource = "";
       resetJiraCaches();
       updateJiraStatus();
-      allEntries = [];
       render();
       return;
     }
     startFirestoreListeners();
+    render();
     await loadJiraSettings();
     await fetchJiraSprints();
     await fetchJiraIssues();

@@ -65,6 +65,8 @@ function load(name) {
   assert.equal(context.redraws, 1, 'Changed data must redraw');
   context.jiraIssueCache = [{ key: 'CPM-1', issuetype: 'Story', storyPoints: 5 }, { key: 'CPM-2', issuetype: 'Buffer', storyPoints: 6 }];
   assert.equal(context.closestFibonacciEstimate(10), 8);
+  assert.equal(context.worklogEstimateForIssue('CPM-1', 2.5), 3);
+  assert.equal(context.sprintEstimateComparison('CPM-1', 2.5).expected, 3);
   assert.equal(context.worklogEstimateForIssue('CPM-2', 5.5), 6);
   assert.equal(context.sprintEstimateComparison('CPM-1', 10).mismatch, true);
   context.jiraIssueCache[0].storyPoints = 8;
@@ -122,6 +124,41 @@ function load(name) {
   assert.equal(context.opened.entry.id, 'existing-daily', 'Preset opens an existing activity instead of duplicating it');
   console.log('Passed: outside-sprint status guard and estimate cache, zero estimate, manual PBI editor, growing goal textarea, non-loggable group storage and redraw only on change.');
   console.log('Passed: Fibonacci mismatch, Buffer rounding, sprint priority order, editable Daily/Food presets and gaps without double-counting overlaps or future hours.');
+  const { overtimeLedger, overtimeRows, overtimeWeeks } = await import('./overtime.mjs');
+  const settings = {
+    '2026-12': { salary: 31200, approvedMinutes: 900 },
+    '2027-01': { salary: 41600, approvedMinutes: 900, leaveMinutes: 60 }
+  };
+  const worked = new Map([['2026-12', 1020], ['2027-01', 840]]);
+  const january = overtimeLedger('2027-01', worked, settings);
+  assert.equal(january.previous.outgoing, 120);
+  assert.equal(january.previous.pay.gross, 337.5);
+  assert.equal(january.incoming, 120);
+  assert.equal(january.leave, 60);
+  assert.equal(january.used, 60);
+  assert.equal(january.outgoing, 0);
+  assert.equal(january.pay.gross, 450);
+  assert.equal(january.pay.net, 337.5);
+  assert.equal(overtimeLedger('2027-03', worked, settings).rates.salary, 41600);
+  assert.equal(overtimeLedger('2026-11', worked, settings).rates, null);
+  settings['2027-01'].useCarry = false;
+  const deferred = overtimeLedger('2027-03', worked, settings);
+  assert.equal(deferred.outgoing, 60, 'Unused balance survives months without an approval');
+  settings['2026-12'].carry = false;
+  assert.equal(overtimeLedger('2027-01', worked, settings).incoming, 0);
+  const shifts = overtimeRows([
+    { date: '2026-12-06', start: '08:00', end: '12:00', isOvertime: true, isBackgroundSlot: true, location: 'work' },
+    { date: '2026-12-06', start: '09:00', end: '10:30', tag: 'overtime', location: 'home' },
+    { date: '2026-12-07', start: '09:00', end: '10:00', isOvertime: true },
+    { date: '2026-12-07', start: '10:00', isOvertime: true }
+  ], context.isBackgroundSlot, context.mins, String);
+  assert.equal(shifts.filter(shift => shift.location === 'home').length, 1);
+  const weeks = overtimeWeeks('2026-12', shifts);
+  assert.deepEqual(weeks.slice(0, 2).map(week => [week.from, week.to, week.minutes]), [
+    ['2026-12-01', '2026-12-06', 240], ['2026-12-07', '2026-12-13', 60]
+  ]);
+  assert.equal(weeks.at(-1).to, '2026-12-31');
+  console.log('Passed: overtime approvals, carry-over, leave, salary changes across years, overlap handling and Monday-based totals.');
   if (process.argv[2]) {
     const log = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
     const snapshot = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Malta', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(log.exportedAt));

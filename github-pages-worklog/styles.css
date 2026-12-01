@@ -456,6 +456,67 @@ html[data-theme="light"] .jira-transition-option:focus-visible { background:colo
 .jira-context-menu button:hover { background:var(--accent);color:white; }
 .todo-jira { margin-left:5px; }
 @media(max-width:700px){.todo-header-actions input{width:110px}}
+
+/* Workspace navigation and monthly overtime report */
+.topbar { position:relative; z-index:5; align-items:center; padding:10px 16px; }
+.brand-mark { width:34px; height:34px; border-radius:10px; font-size:16px; }
+.topbar-actions { align-items:center; }
+.workspace-menu { position:relative; }
+.workspace-menu summary { display:flex; align-items:center; gap:7px; list-style:none; }
+.workspace-menu summary::-webkit-details-marker { display:none; }
+.workspace-menu summary::after { content:"▾"; color:var(--muted); }
+.workspace-menu-panel {
+  position:absolute; inset:calc(100% + 8px) 0 auto auto; z-index:10;
+  width:min(270px, calc(100vw - 56px)); display:grid; gap:7px; padding:12px;
+  background:var(--card); border:1px solid var(--border); border-radius:12px;
+  box-shadow:0 12px 30px #0004; overflow-wrap:anywhere;
+}
+.workspace-menu-panel p { margin:0 2px; color:var(--text); }
+.workspace-menu-panel p.muted { color:var(--muted); }
+.workspace-menu-panel .btn { text-align:left; }
+.toolbar { padding:16px; gap:12px; margin-bottom:12px; }
+.toolbar .row { gap:10px; }
+.toolbar .row label { min-width:0; }
+.tabs { flex-wrap:wrap; gap:4px; padding:4px; border:1px solid var(--border); border-radius:10px; background:var(--card-2); }
+.tabs .tab { flex:1 1 auto; min-width:0; border-color:transparent; background:transparent; box-shadow:none; }
+.tabs .tab.active { border-color:#8d78ff; background:#654fdf; }
+.todo-header { gap:10px; margin-bottom:12px; }
+.todo-title-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+#todo-search { width:100%; min-width:0; }
+#todo-add-button { justify-self:start; align-self:start; padding-inline:14px; }
+.sprint-issues-panel .todo-header { flex-direction:row; align-items:center; justify-content:space-between; }
+.workspace.workspace-overtime { grid-template-columns:minmax(0, 1fr); }
+.workspace-overtime .focus-sidebar { display:none; }
+.overtime-view { padding:clamp(2px, 1vw, 14px); }
+.overtime-view > .section-heading { margin-bottom:12px; }
+.ot-overview { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap:12px; }
+.ot-section { min-width:0; padding:14px; border:1px solid var(--border); border-radius:10px; background:var(--card-2); }
+.ot-section h3 { margin:0 0 10px; font-size:14px; }
+.ot-section p { margin:8px 0 0; font-size:12px; }
+#ot-report > .ot-section { margin-top:12px; }
+.ot-table-scroll { overflow-x:auto; margin-top:10px; }
+.ot-table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.ot-table th, .ot-table td { padding:8px; text-align:left; white-space:nowrap; border-bottom:1px solid var(--border); }
+.ot-table th { color:var(--muted); font-weight:600; }
+.ot-table tbody tr:last-child > * { border-bottom:0; }
+.ot-table th:first-child { white-space:normal; }
+.ot-table-scroll .ot-table th:first-child { white-space:nowrap; }
+.ot-values { display:grid; gap:7px; margin:0; }
+.ot-values div { display:flex; justify-content:space-between; gap:8px; }
+.ot-values dt, .ot-weeks span { color:var(--muted); }
+.ot-values dd { margin:0; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.ot-weeks { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap:8px; }
+.ot-weeks div { display:grid; gap:3px; padding:8px; border:1px solid var(--border); border-radius:8px; }
+.ot-weeks span { font-size:11px; }
+#ot-dialog { width:min(460px, calc(100vw - 24px)); }
+#ot-save-status:empty { display:none; }
+@media(max-width:1100px) { .focus-sidebar { grid-row:auto; } }
+@media(max-width:520px) {
+  .topbar { flex-wrap:wrap; gap:8px; padding:10px; }
+  .topbar-actions { margin-left:auto; }
+  .toolbar { padding:12px; }
+  .tabs .tab { padding-inline:7px; }
+}
 .jira-editable-label { color:var(--accent);font-size:10px;text-transform:none;letter-spacing:0; }
 
 .jira-transition-options { display:grid; gap:8px; margin-top:4px; }

@@ -1,9 +1,10 @@
-const CACHE_NAME = "work-log-shell-v5";
+const CACHE_NAME = "work-log-shell-v6";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
+  "./overtime.mjs",
   "./config.js",
   "./manifest.webmanifest",
   "./icons/worklog-192.png",

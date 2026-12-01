@@ -19,28 +19,36 @@
 <body>
   <div class="app">
     <header class="topbar">
-      <div class="brand"><div class="brand-mark" aria-hidden="true">W</div><div><h1>Work Log</h1><p>Plan your day. Track what matters.</p></div></div>
+      <div class="brand"><div class="brand-mark" aria-hidden="true">W</div><h1>Work Log</h1></div>
       <div class="topbar-actions">
-        <button id="btn-theme" class="btn" type="button" aria-label="Switch to light theme">☀ Light</button>
-        <button id="btn-export" class="btn" disabled>Export JSON</button>
         <button id="btn-pbi-creator" class="btn" type="button">PBI Creator</button>
-        <button id="btn-jira-settings" class="btn" disabled>Jira Settings</button>
         <button id="btn-login" class="btn primary">Sign in with Google</button>
-        <button id="btn-logout" class="btn" hidden>Sign out</button>
+        <details id="workspace-menu" class="workspace-menu">
+          <summary class="btn">Settings</summary>
+          <div class="workspace-menu-panel">
+            <p id="auth-label">Not signed in</p>
+            <p id="jira-label" class="muted">Jira: not loaded</p>
+            <button id="btn-jira-settings" class="btn" disabled>Jira Settings</button>
+            <button id="btn-export" class="btn" disabled>Export JSON</button>
+            <button id="btn-theme" class="btn" type="button" aria-label="Switch to light theme">☀ Light</button>
+            <button id="btn-logout" class="btn" hidden>Sign out</button>
+          </div>
+        </details>
       </div>
     </header>
 
     <main class="workspace">
     <div class="worklog-content">
     <section class="toolbar card panel-accent">
-      <div class="section-heading"><div><span class="eyebrow">Workspace</span><h2>Time overview</h2></div><button id="btn-new" class="btn primary" disabled>+ New Block</button></div>
-      <div class="row">
-        <div class="tabs" id="view-tabs">
-          <button class="btn tab active" data-view="day">Day</button>
-          <button class="btn tab" data-view="week">Week</button>
-          <button class="btn tab" data-view="month">Month</button>
-          <button class="btn tab" data-view="sprint">Sprint</button>
-        </div>
+      <div class="section-heading"><h2>Time overview</h2><button id="btn-new" class="btn primary" disabled>+ New Block</button></div>
+      <nav class="tabs" id="view-tabs" aria-label="Time views">
+        <button class="btn tab active" data-view="day" aria-pressed="true">Day</button>
+        <button class="btn tab" data-view="week" aria-pressed="false">Week</button>
+        <button class="btn tab" data-view="month" aria-pressed="false">Month</button>
+        <button class="btn tab" data-view="sprint" aria-pressed="false">Sprint</button>
+        <button class="btn tab" data-view="overtime" aria-pressed="false">Overtime</button>
+      </nav>
+      <div class="row" id="log-controls">
         <div id="date-controls" class="toolbar-inline">
           <label>
             Date
@@ -76,9 +84,6 @@
             <option value="logged">Logged</option>
           </select>
         </label>
-        <button id="btn-copy-excel" class="btn" disabled>Copy OT Month Rows</button>
-      </div>
-      <div class="row">
         <label>Quick block
           <select id="block-preset" disabled>
             <option value="">Choose a preset…</option>
@@ -86,11 +91,12 @@
             <option value="food">Food · 11:45–12:30</option>
           </select>
         </label>
-        <span class="muted">Tip: left-drag adds a normal task block. Right-drag opens a slot-type popup (Normal/Overtime).</span>
       </div>
-      <div class="row compact">
-        <span id="auth-label">Not signed in</span>
-        <span id="jira-label" class="muted">Jira: not loaded</span>
+      <div class="row" id="overtime-controls" hidden>
+        <button id="ot-prev" class="btn" type="button" aria-label="Previous month">←</button>
+        <label>Month <input id="ot-month" type="month" min="1900-01" max="9998-12" required></label>
+        <button id="ot-next" class="btn" type="button" aria-label="Next month">→</button>
+        <button id="btn-copy-excel" class="btn" disabled>Copy OT Month Rows</button>
       </div>
     </section>
 
@@ -108,12 +114,23 @@
       <div id="week-view" class="timeline view-panel" hidden></div>
       <div id="month-view" class="month-grid view-panel" hidden></div>
       <div id="sprint-view" class="timeline view-panel" hidden></div>
+      <section id="overtime-view" class="overtime-view view-panel" aria-labelledby="ot-title" hidden>
+        <div class="section-heading">
+          <h2 id="ot-title">Overtime</h2>
+          <button id="ot-edit" class="btn primary" type="button" disabled>Edit month</button>
+        </div>
+        <div id="ot-report"></div>
+      </section>
       <div id="day-popup" class="day-popup" hidden></div>
     </section>
     </div>
     <div class="focus-sidebar">
     <aside class="todo-panel card" aria-labelledby="todo-title">
-      <div class="todo-header"><div><span class="eyebrow">Focus</span><h2 id="todo-title">My todo list</h2></div><div class="todo-header-actions"><input id="todo-search" type="search" placeholder="Search todos..." aria-label="Search todos"><button id="todo-add-button" class="btn primary todo-add" type="button" aria-label="Add todo">+</button><span id="todo-count" class="todo-count">0 left</span></div></div>
+      <div class="todo-header">
+        <div class="todo-title-row"><h2 id="todo-title">My todo list</h2><span id="todo-count" class="todo-count">0 left</span></div>
+        <button id="todo-add-button" class="btn primary" type="button">+ Add to-do</button>
+        <input id="todo-search" type="search" placeholder="Search to-dos…" aria-label="Search to-dos">
+      </div>
       <div class="todo-progress" aria-hidden="true"><span id="todo-progress-bar"></span></div>
       <div class="todo-section-label">Open todos</div>
       <ul id="todo-list" class="todo-list"></ul>
@@ -131,6 +148,35 @@
     </div>
     </main>
   </div>
+
+  <dialog id="ot-dialog" aria-labelledby="ot-dialog-title">
+    <form id="ot-form">
+      <h2 id="ot-dialog-title">Edit overtime month</h2>
+      <label>Approved hours (h:mm)
+        <input name="approved" placeholder="15:00" inputmode="text" pattern="[0-9]{1,4}(:[0-5][0-9])?">
+        <small class="muted">Leave blank to estimate pay for this month’s logged hours.</small>
+      </label>
+      <label>Carry-over used as leave (h:mm)
+        <input name="leave" placeholder="0:00" inputmode="text" pattern="[0-9]{1,4}(:[0-5][0-9])?">
+      </label>
+      <label class="inline"><input name="useCarry" type="checkbox"> Use available carry-over toward approved hours</label>
+      <label class="inline"><input name="carry" type="checkbox"> Carry excess worked hours into the next month</label>
+      <label>Gross annual salary (€)
+        <input name="salary" type="number" min="0.01" step="0.01">
+        <small id="ot-salary-help" class="muted"></small>
+      </label>
+      <div class="grid2">
+        <label>Other annual allowances (€)
+          <input name="allowances" type="number" min="0" step="0.01" placeholder="0">
+        </label>
+        <label>Project allowance (% of salary)
+          <input name="projectPercent" type="number" min="0" max="100" step="0.01" placeholder="6">
+        </label>
+      </div>
+      <p id="ot-save-status" class="muted" role="status"></p>
+      <menu><button id="ot-cancel" class="btn" type="button">Cancel</button><button class="btn primary" type="submit">Save month</button></menu>
+    </form>
+  </dialog>
 
   <dialog id="entry-dialog">
     <form id="entry-form" method="dialog">
