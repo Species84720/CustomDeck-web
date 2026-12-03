@@ -61,6 +61,7 @@
           <button id="btn-next-day" class="btn">Next Day &rarr;</button>
         </div>
         <div id="sprint-controls" class="toolbar-inline" hidden>
+          <button id="open-sprint-overtime" class="btn" type="button">Current sprint overtime</button>
           <label>
             Sprint
             <select id="sprint-select">
@@ -93,9 +94,14 @@
         </label>
       </div>
       <div class="row" id="overtime-controls" hidden>
-        <button id="ot-prev" class="btn" type="button" aria-label="Previous month">←</button>
-        <label>Month <input id="ot-month" type="month" min="1900-01" max="9998-12" required></label>
-        <button id="ot-next" class="btn" type="button" aria-label="Next month">→</button>
+        <label>Period
+          <select id="ot-period"><option value="month">Month</option><option value="sprint">Current sprint</option></select>
+        </label>
+        <div id="ot-month-controls" class="toolbar-inline">
+          <button id="ot-prev" class="btn" type="button" aria-label="Previous month">←</button>
+          <label>Month <input id="ot-month" type="month" min="1900-01" max="9998-12" required></label>
+          <button id="ot-next" class="btn" type="button" aria-label="Next month">→</button>
+        </div>
         <button id="btn-copy-excel" class="btn" disabled>Copy OT Month Rows</button>
       </div>
     </section>

@@ -125,6 +125,14 @@ function load(name) {
   console.log('Passed: outside-sprint status guard and estimate cache, zero estimate, manual PBI editor, growing goal textarea, non-loggable group storage and redraw only on change.');
   console.log('Passed: Fibonacci mismatch, Buffer rounding, sprint priority order, editable Daily/Food presets and gaps without double-counting overlaps or future hours.');
   const { annualIncomeTax, overtimeDefaults, overtimeLedger, overtimePay, overtimeRows, overtimeWeeks, parseWorkbookShifts, presetTaxBands } = await import('./overtime.mjs');
+  load('currentSprintOvertimeRows');
+  context.overtimeRows = overtimeRows;
+  context.minToTime = minutes => String(minutes);
+  const sprintShift = (date, extra = {}) => ({ date, start: '18:00', end: '20:00', isOvertime: true, ...extra });
+  context.allEntries = [sprintShift('2026-11-29'), sprintShift('2026-11-30'), sprintShift('2026-12-15'), sprintShift('2026-12-03', { end: '' })];
+  context.workbookOvertimeShifts = [sprintShift('2026-11-30', { workbookShift: true }), sprintShift('2026-12-14', { workbookShift: true })];
+  const sprintRows = context.currentSprintOvertimeRows({ start: '2026-11-30', end: '2026-12-14' });
+  assert.deepEqual(sprintRows.map(row => [row.date, row.minutes]), [['2026-11-30', 120], ['2026-12-14', 120]]);
   const workbookShift = { date: '2025-07-16', start: '18:00', end: '20:00', location: 'work' };
   assert.deepEqual(parseWorkbookShifts([workbookShift, workbookShift]), [workbookShift]);
   assert.throws(() => parseWorkbookShifts([{ ...workbookShift, date: '2025-02-31' }]), /Invalid workbook shift/);

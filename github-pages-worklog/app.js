@@ -3758,17 +3758,51 @@ function selectedOvertimeMonth() {
     ? picker.value : (el.dayPicker.value || today).slice(0, 7);
 }
 
+function currentSprintOvertimeRows(sprint) {
+  const entries = [...allEntries, ...workbookOvertimeShifts].filter(entry => entry.date >= sprint.start && entry.date <= sprint.end);
+  return overtimeRows(entries, isBackgroundSlot, mins, minToTime);
+}
+
+function overtimeEntryTable(rows, extraHeaders = [], extraCells = () => "", period = "month") {
+  const headers = ["Date", "Location", "From", "To", "OT hours", ...extraHeaders];
+  const lines = rows.map(row => `<tr><td>${escapeHtml(formatExportDate(row.date))}</td><td>${locationLabel(row.location)}</td>
+    <td>${row.start}</td><td>${row.end}</td><td>${durLabel(row.minutes)}</td>${extraCells(row)}</tr>`).join("");
+  return `<div class="ot-table-scroll" tabindex="0" role="region" aria-label="Overtime entries">
+    <table class="ot-table"><thead><tr>${headers.map(name => `<th scope="col">${name}</th>`).join("")}</tr></thead>
+    <tbody>${lines || `<tr><td colspan="${headers.length}">No completed overtime blocks this ${period}.</td></tr>`}</tbody></table>
+  </div>`;
+}
+
 function renderOvertimeView() {
   const month = selectedOvertimeMonth();
+  const sprintMode = document.getElementById("ot-period").value === "sprint";
+  const sprint = sprintMode ? currentSprint() : null;
   const monthLabel = new Intl.DateTimeFormat("en-MT", { month: "long", year: "numeric", timeZone: "UTC" });
   const money = new Intl.NumberFormat("en-MT", { style: "currency", currency: "EUR" });
   const formatMoney = value => value == null ? "—" : money.format(value);
   const title = document.getElementById("ot-title");
-  title.textContent = monthLabel.format(new Date(month + "-01"));
+  title.textContent = sprintMode ? sprint?.name || "Current sprint" : monthLabel.format(new Date(month + "-01"));
   const report = document.getElementById("ot-report");
+  document.getElementById("ot-month-controls").hidden = sprintMode;
+  document.getElementById("ot-edit").hidden = sprintMode;
+  el.copyExcelBtn.textContent = sprintMode ? "Copy OT Sprint Rows" : "Copy OT Month Rows";
+  el.copyExcelBtn.disabled = !currentUser || (sprintMode && !sprint);
   const canEdit = !!currentUser && overtimeSettingsState === "ready";
   document.getElementById("ot-edit").disabled = !canEdit;
   document.getElementById("ot-import-button").disabled = !currentUser || overtimeSaving;
+  if (sprintMode && currentUser) {
+    if (!sprint) {
+      report.textContent = "No current Jira sprint is available. Load your Jira sprints to see sprint overtime.";
+      return;
+    }
+    const rows = currentSprintOvertimeRows(sprint);
+    const minutes = rows.reduce((total, row) => total + row.minutes, 0);
+    report.innerHTML = `<section class="ot-section"><h3>Sprint overtime</h3>
+      <p>${escapeHtml(formatDisplayDate(sprint.start))} – ${escapeHtml(formatDisplayDate(sprint.end))} · <strong>${durLabel(minutes)} worked</strong></p>
+      ${overtimeEntryTable(rows, [], undefined, "sprint")}
+    </section>`;
+    return;
+  }
   if (!currentUser || overtimeSettingsState !== "ready") {
     report.textContent = !currentUser ? "Sign in to see overtime from your work log."
       : overtimeSettingsState === "error" ? `Could not load your saved overtime settings (${overtimeReadErrorCode}).` : "Loading your overtime settings…";
@@ -3798,10 +3832,9 @@ function renderOvertimeView() {
     const value = row => key === "gross" || key === "net" ? formatMoney(row.pay?.[key]) : (row[key] == null ? "—" : durLabel(row[key]));
     return `<tr><th scope="row">${label}</th><td>${value(current)}</td><td>${value(previous)}</td></tr>`;
   }).join("");
-  const lines = monthRows.map(row => `<tr><td>${escapeHtml(formatExportDate(row.date))}</td><td>${locationLabel(row.location)}</td>
-    <td>${row.start}</td><td>${row.end}</td><td>${durLabel(row.minutes)}</td>
+  const entriesTable = overtimeEntryTable(monthRows, ["Gross line total", "Est. net line total"], row => `
     <td>${formatMoney(rates && rates.base * row.minutes / 60)}</td>
-    <td>${formatMoney(previousNetRate == null ? null : previousNetRate * row.minutes / 60)}</td></tr>`).join("");
+    <td>${formatMoney(previousNetRate == null ? null : previousNetRate * row.minutes / 60)}</td>`);
   report.innerHTML = `
     <div class="ot-overview">
       <section class="ot-section"><h3>Monthly totals</h3>
@@ -3840,15 +3873,19 @@ function renderOvertimeView() {
     <section class="ot-section"><h3>Overtime entries</h3>
       <p class="muted">${workbookStatus}</p>
       <p class="muted">Gross lines use the base hourly rate. Net lines use the prior month’s net overtime rate. Monthly totals use payable hours.</p>
-      <div class="ot-table-scroll" tabindex="0" role="region" aria-label="Overtime entries">
-        <table class="ot-table"><thead><tr>${["Date", "Location", "From", "To", "OT hours", "Gross line total", "Est. net line total"].map(name => `<th scope="col">${name}</th>`).join("")}</tr></thead>
-        <tbody>${lines || '<tr><td colspan="7">No completed overtime blocks this month.</td></tr>'}</tbody></table>
-      </div>
+      ${entriesTable}
     </section>`;
 }
 
 function wireOvertimeEvents() {
   const picker = document.getElementById("ot-month");
+  const period = document.getElementById("ot-period");
+  period.addEventListener("change", renderOvertimeView);
+  document.getElementById("open-sprint-overtime").addEventListener("click", () => {
+    period.value = "sprint";
+    setActiveView("overtime");
+    render();
+  });
   const dialog = document.getElementById("ot-dialog");
   const form = document.getElementById("ot-form");
   const fields = form.elements;
@@ -4031,19 +4068,23 @@ function wireOvertimeEvents() {
 }
 
 function copyExcelRows() {
+  const sprintMode = currentView === "overtime" && document.getElementById("ot-period").value === "sprint";
+  const sprint = sprintMode ? currentSprint() : null;
+  if (sprintMode && !sprint) return;
   const monthPrefix = currentView === "overtime" ? selectedOvertimeMonth() : String(el.dayPicker.value || today).slice(0, 7);
   const monthEntries = [...allEntries, ...workbookOvertimeShifts].filter(e => String(e.date || "").startsWith(monthPrefix));
-  const rows = workbookOvertimeShifts.length ? overtimeRows(monthEntries, isBackgroundSlot, mins, minToTime)
+  const rows = sprint ? currentSprintOvertimeRows(sprint)
+    : workbookOvertimeShifts.length ? overtimeRows(monthEntries, isBackgroundSlot, mins, minToTime)
     : sortedEntries(monthEntries.filter(e => !!e.end && (!!e.isOvertime || e.tag === "overtime")));
   if (!rows.length) {
-    toast("No overtime rows found for the selected month.", "warn");
+    toast(sprint ? "No overtime rows found for the current sprint." : "No overtime rows found for the selected month.", "warn");
     return;
   }
   const out = [];
   rows.forEach(e => {
     out.push([formatExportDate(e.date), locationLabel(e.location), e.start, e.end || ""].join("\t"));
   });
-  navigator.clipboard.writeText(out.join("\n")).then(() => toast(`Copied ${rows.length} overtime row(s) for ${monthPrefix}.`, "success"));
+  navigator.clipboard.writeText(out.join("\n")).then(() => toast(`Copied ${rows.length} overtime row(s) for ${sprint?.name || monthPrefix}.`, "success"));
 }
 
 // Timeslots are now created per day via right-click drag + slot type chooser.
